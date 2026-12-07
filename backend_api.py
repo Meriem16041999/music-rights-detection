@@ -1244,12 +1244,22 @@ async def analyze_mdp(
     with open(tmp_video, "wb") as f:
         f.write(await video.read())
 
-    rows = build_conductor_rows(conductor_type)
-    rows = solve_mdp_timeline(rows, tmp_video)
+    tmp_wav = tmp_video + ".wav"
+
     try:
-         os.remove(tmp_video)
-    except Exception:
-        pass
+        # librosa/soundfile ne lit pas le MP4 : on extrait d'abord l'audio
+        # avec le ffmpeg embarqué (indispensable sur Windows).
+        extract_audio(tmp_video, tmp_wav)
+
+        rows = build_conductor_rows(conductor_type)
+        rows = solve_mdp_timeline(rows, tmp_wav)
+    finally:
+        for p in (tmp_video, tmp_wav):
+            try:
+                os.remove(p)
+            except Exception:
+                pass
+
     return {"rows": rows}
 
 def acr_sign(string_to_sign: bytes, secret: str) -> str:
