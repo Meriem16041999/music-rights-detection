@@ -2037,7 +2037,6 @@ async def analyze_acr(
         edl_rows = parse_edl_text(
             edl_text,
             fps=25.0,
-            timeline_base_tc="10:00:00:00",
         )
 
         print(
@@ -2578,7 +2577,6 @@ def run_acr_job(job_id: str):
             edl_rows = parse_edl_text(
                 edl_text,
                 fps=25.0,
-                timeline_base_tc="10:00:00:00",
             )
 
             print(

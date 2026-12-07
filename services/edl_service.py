@@ -18,14 +18,15 @@ def edl_tc_to_seconds(tc: str, fps: float) -> float:
 def parse_edl_text(
     text: str,
     fps: float = 25.0,
-    timeline_base_tc: str = "10:00:00:00",
+    timeline_base_tc: str | None = None,
 ):
-    rows = []
+    """Parse un EDL Pro Tools.
 
-    base_sec = edl_tc_to_seconds(
-        timeline_base_tc,
-        fps,
-    )
+    timeline_base_tc : timecode correspondant à 00:00:00 de la vidéo.
+    Si None, on prend l'heure pleine qui précède le premier clip
+    (ex. premier clip à 12:00:07 -> base 12:00:00:00).
+    """
+    rows = []
 
     pattern = re.compile(
         r"^\s*\d+\s+"
@@ -38,7 +39,20 @@ def parse_edl_text(
         re.MULTILINE,
     )
 
-    for match in pattern.finditer(text):
+    matches = list(pattern.finditer(text))
+
+    if timeline_base_tc:
+        base_sec = edl_tc_to_seconds(timeline_base_tc, fps)
+    elif matches:
+        first = min(
+            edl_tc_to_seconds(m.group(2), fps)
+            for m in matches
+        )
+        base_sec = (first // 3600) * 3600
+    else:
+        base_sec = 0
+
+    for match in matches:
         clip_name = match.group(1).strip()
         start_tc = match.group(2)
         end_tc = match.group(3)
