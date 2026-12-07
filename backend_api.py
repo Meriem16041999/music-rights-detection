@@ -16,7 +16,6 @@ from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from mdp_conductor import get_mdp_conductor
-from mdp_solver import solve_mdp_timeline
 from sacem_agent import SacemAgent
 import asyncio
 from fastapi.responses import FileResponse
@@ -1235,32 +1234,13 @@ def create_timeline(req: TimelineRequest):
 
 @app.post("/analyze-mdp")
 async def analyze_mdp(
-    video: UploadFile = File(...),
+    video: UploadFile | None = File(None),
     conductor_type: str = Form("Lundi-Jeudi"),
 ):
-    suffix = Path(video.filename).suffix or ".mp4"
-    tmp_video = tempfile.NamedTemporaryFile(delete=False, suffix=suffix).name
+    # Le conducteur est renvoyé tel quel (titres, durées, ordre) :
+    # aucune comparaison audio, la vidéo n'est ni lue ni stockée.
+    return {"rows": build_conductor_rows(conductor_type)}
 
-    with open(tmp_video, "wb") as f:
-        f.write(await video.read())
-
-    tmp_wav = tmp_video + ".wav"
-
-    try:
-        # librosa/soundfile ne lit pas le MP4 : on extrait d'abord l'audio
-        # avec le ffmpeg embarqué (indispensable sur Windows).
-        extract_audio(tmp_video, tmp_wav)
-
-        rows = build_conductor_rows(conductor_type)
-        rows = solve_mdp_timeline(rows, tmp_wav)
-    finally:
-        for p in (tmp_video, tmp_wav):
-            try:
-                os.remove(p)
-            except Exception:
-                pass
-
-    return {"rows": rows}
 
 def acr_sign(string_to_sign: bytes, secret: str) -> str:
     return base64.b64encode(
