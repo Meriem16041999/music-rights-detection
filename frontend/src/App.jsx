@@ -7,6 +7,7 @@ import {
 import axios from "axios";
 import "./App.css";
 import HistoryPage from "./HistoryPage";
+import ReferenceCompare from "./ReferenceCompare";
  
 
 
@@ -38,7 +39,20 @@ function App() {
   const [pixelsPerSecond, setPixelsPerSecond] = useState(8);
   const [timelineScrollLeft, setTimelineScrollLeft] = useState(0);
   const [rows, setRows] = useState([]);
+  const [justePrixMatrix, setJustePrixMatrix] =
+  useState(null);
+
+const [justePrixRows, setJustePrixRows] =
+  useState([]);
+
+const [justePrixLoading, setJustePrixLoading] =
+  useState(false);
+
+const [justePrixError, setJustePrixError] =
+  useState("");
   const [selectedIndex, setSelectedIndex] = useState(null);
+  const [selectedReferenceRowIndex, setSelectedReferenceRowIndex] =
+  useState(null);
   const selectedRow =
   selectedIndex !== null
     ? rows[selectedIndex]
@@ -374,7 +388,45 @@ const getRightsStatus = (row) => {
   // 6. Rien encore
   return "pending";
 };
- 
+
+async function importJustePrixMatrix() {
+  if (!justePrixMatrix) {
+    setJustePrixError("Sélectionne une matrice Excel.");
+    return;
+  }
+
+  setJustePrixLoading(true);
+  setJustePrixError("");
+
+  try {
+    const formData = new FormData();
+    formData.append("matrix", justePrixMatrix);
+
+    const response = await fetch(
+      `${API}/juste-prix/matrix`,
+      {
+        method: "POST",
+        body: formData,
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        data.detail || "Erreur d'import de la matrice"
+      );
+    }
+
+    setJustePrixRows(data.rows || []);
+
+  } catch (error) {
+    setJustePrixError(error.message);
+  } finally {
+    setJustePrixLoading(false);
+  }
+}
+
 function secondsToTimecode(sec) {
   sec = Math.max(0, Math.round(Number(sec) || 0));
   const h = String(Math.floor(sec / 3600)).padStart(2, "0");
@@ -382,7 +434,64 @@ function secondsToTimecode(sec) {
   const s = String(sec % 60).padStart(2, "0");
   return `${h}:${m}:${s}`;
 }
+function parseMatrixDuration(value) {
+  const parts = String(value || "")
+    .trim()
+    .split(":")
+    .map(Number);
 
+  if (
+    parts.length !== 4 ||
+    parts.some((n) => !Number.isFinite(n))
+  ) {
+    return 0;
+  }
+
+  const [hh, mm, ss, ff] = parts;
+
+  // Hypothèse provisoire : dernière partie
+  // exprimée en centièmes de seconde.
+  return hh * 3600 + mm * 60 + ss + ff / 100;
+}
+
+function generateJustePrixTimeline() {
+  if (!justePrixRows.length) {
+    alert("Importe d'abord la matrice.");
+    return;
+  }
+
+  let cursor = 0;
+
+  const generated = justePrixRows.map((item, index) => {
+    const duration = Math.max(
+      1,
+      Math.round(
+        parseMatrixDuration(item.reference_duration)
+      )
+    );
+
+    const start = cursor;
+    const end = start + duration;
+
+    cursor = end;
+
+    return {
+      ...item,
+      index,
+      start_sec: start,
+      end_sec: end,
+      time_in: secondsToTimecode(start),
+      time_out: secondsToTimecode(end),
+      duration: secondsToTimecode(duration),
+      source: "MATRICE JUSTE PRIX",
+      timing_source: "MATRICE_ESTIMEE",
+      statut_validation: "review",
+    };
+  });
+
+  setRows(generated);
+  setSelectedIndex(null);
+}
 function durationOf(row) {
   return Math.max(1, Number(row.end_sec || 0) - Number(row.start_sec || 0));
 }
@@ -582,52 +691,47 @@ function buildTimelineTicks() {
 }
 
 function updateSegmentTimes(index, newStart, newEnd) {
-  const updated = rows.map((r) => ({ ...r }));
+  if (!rows[index]) return;
 
-  newStart = Math.max(0, Math.round(newStart));
-  newEnd = Math.max(newStart + 1, Math.round(newEnd));
+  const start = Math.max(0, Math.round(newStart));
+  const end = Math.max(start + 1, Math.round(newEnd));
 
-  updated[index].start_sec = newStart;
-  updated[index].end_sec = newEnd;
-  updated[index].time_in = secondsToTimecode(newStart);
-  updated[index].time_out = secondsToTimecode(newEnd);
-  updated[index].duration = secondsToTimecode(newEnd - newStart);
+  setRows((previousRows) => {
+    const updated = previousRows.map((row) => ({
+      ...row,
+    }));
 
-  setRows(updated);
-}
-async function cancelAnalysis() {
-  if (!jobId) {
-    return;
-  }
+    updated[index].start_sec = start;
+    updated[index].end_sec = end;
+    updated[index].time_in = secondsToTimecode(start);
+    updated[index].time_out = secondsToTimecode(end);
+    updated[index].duration = secondsToTimecode(end - start);
 
-  await fetch(
-    `${API}/jobs/${jobId}/cancel`,
-    {
-      method: "POST",
+    // Le Juste Prix : recaler tous les blocs suivants
+    if (mode === "JUSTE_PRIX") {
+      let cursor = end;
+
+      for (let i = index + 1; i < updated.length; i++) {
+        const duration = Math.max(
+          1,
+          Number(updated[i].end_sec || 0) -
+          Number(updated[i].start_sec || 0)
+        );
+
+        updated[i].start_sec = cursor;
+        updated[i].end_sec = cursor + duration;
+        updated[i].time_in = secondsToTimecode(cursor);
+        updated[i].time_out = secondsToTimecode(
+          cursor + duration
+        );
+        updated[i].duration = secondsToTimecode(duration);
+
+        cursor += duration;
+      }
     }
-  );
 
-  setProgressMessage(
-    "Interruption demandée..."
-  );
-}
-
-
-async function resumeAnalysis() {
-  if (!jobId) {
-    return;
-  }
-
-  await fetch(
-    `${API}/jobs/${jobId}/resume`,
-    {
-      method: "POST",
-    }
-  );
-
-  setLoading(true);
-  setJobStatus("pending");
-  setJobError("");
+    return updated;
+  });
 }
 
 function onMoveSegment(e, index) {
@@ -1870,9 +1974,81 @@ return (
       >
         Émission classique
       </button>
+
+     <button
+      className={
+        mode === "JUSTE_PRIX"
+          ? "mode-btn active"
+          : "mode-btn"
+      }
+      onClick={() => {
+        resetWorkspace("JUSTE_PRIX");
+        setSelectedReferenceRowIndex(null);
+      }}
+    >
+      Le Juste Prix
+    </button>
+
     </div>
   </div>
+  {mode === "JUSTE_PRIX" && (
+  <div className="sidebar-section">
+    <span className="sidebar-label">
+      Analyse Le Juste Prix
+    </span>
 
+    <label className="field-label">
+      Vidéo / Audio émission
+    </label>
+
+    <input
+      type="file"
+      accept=".mp4,.mov,.wav,.mp3,.m4a"
+      onChange={onVideoFile}
+    />
+
+    <label className="field-label">
+      Matrice musicale Excel
+    </label>
+
+    <input
+      type="file"
+      accept=".xlsx"
+      onChange={(event) =>
+        setJustePrixMatrix(
+          event.target.files?.[0] || null
+        )
+      }
+    />
+
+    <button
+      type="button"
+      className="primary-btn"
+      onClick={importJustePrixMatrix}
+      disabled={!justePrixMatrix || justePrixLoading}
+    >
+      {justePrixLoading
+        ? "Import en cours..."
+        : "Importer la matrice"}
+    </button>
+
+    {justePrixError && (
+      <p role="alert">{justePrixError}</p>
+    )}
+
+    <p>
+      {justePrixRows.length} titres importés
+    </p>
+    <button
+  type="button"
+  className="primary-btn"
+  onClick={generateJustePrixTimeline}
+  disabled={!justePrixRows.length}
+>
+  Générer la timeline
+</button>
+  </div>
+)}
   {mode === "classic" && (
     <div className="sidebar-section">
       <span className="sidebar-label">Analyse</span>
@@ -2030,14 +2206,6 @@ return (
         type="file"
         accept=".xlsx,.csv"
       />
-
-      <select
-        value={conductorType}
-        onChange={(e) => setConductorType(e.target.value)}
-      >
-        <option>Lundi-Jeudi</option>
-        <option>Vendredi</option>
-      </select>
 
       <button
         className="primary-btn"
@@ -2544,10 +2712,23 @@ x
                 >
                   <button onClick={() => selectRow(index)}>▶</button>
 
-                  <input
-                    value={row.title}
-                    onChange={(e) => updateRow(index, "title", e.target.value)}
-                  />
+                  <div className="timeline-row">
+                  <span>{row.title}</span>
+
+                  {mode === "JUSTE_PRIX" && (
+                    <button
+                      type="button"
+                      className="compare-audio-btn"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setSelectedReferenceRowIndex(index);
+                        setSelectedIndex(index);
+                      }}
+                    >
+                      🎧 Comparer audio
+                    </button>
+                  )}
+                </div>
 
                   <input
                     value={row.time_in}
@@ -2588,6 +2769,23 @@ x
   );
 })}
             </div>
+          {mode === "JUSTE_PRIX" &&
+  selectedReferenceRowIndex !== null &&
+  rows[selectedReferenceRowIndex] && (
+    <ReferenceCompare
+      row={rows[selectedReferenceRowIndex]}
+      episodeUrl={videoUrl}
+      onApplyTiming={(updatedRow) => {
+        setRows((previousRows) =>
+          previousRows.map((row, index) =>
+            index === selectedReferenceRowIndex
+              ? updatedRow
+              : row
+          )
+        );
+      }}
+    />
+  )}
             
            {mode === "mdp" && (
   <div className="summary-card">

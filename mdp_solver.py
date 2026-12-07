@@ -9,6 +9,22 @@ def sec_to_timecode(sec: int) -> str:
     return f"{sec // 3600:02d}:{(sec % 3600) // 60:02d}:{sec % 60:02d}"
 
 
+def to_seconds(value, default=3) -> int:
+    """Accepte un nombre ou un timecode HH:MM:SS / MM:SS."""
+    if value is None or value == "":
+        return int(default)
+    if isinstance(value, (int, float)):
+        return int(value)
+    try:
+        parts = [int(float(p)) for p in str(value).split(":")]
+    except ValueError:
+        return int(default)
+    sec = 0
+    for p in parts:
+        sec = sec * 60 + p
+    return sec
+
+
 def norm_key(s: str) -> str:
     s = str(s).upper()
     s = s.replace("MDP 2025", "").replace("MDP", "")
@@ -94,11 +110,17 @@ def solve_mdp_timeline(conductor_rows, video_path):
         kind = row.get("kind") or row.get("duration_mode") or "anchor"
         title = row.get("title", "")
 
+        # durée indicative du conducteur (avant écrasement des temps)
+        indicative = max(
+            1,
+            int(row.get("end_sec", 0)) - int(row.get("start_sec", 0)),
+        )
+
         row["kind"] = kind
         row["audio_ref"] = find_ref_for_title(title)
 
         if kind == "fixed":
-            duration = int(row.get("duration", 3))
+            duration = to_seconds(row.get("duration"), indicative)
             row["start_sec"] = cursor
             row["end_sec"] = cursor + duration
             row["match_score"] = "fixed"
@@ -123,21 +145,23 @@ def solve_mdp_timeline(conductor_rows, video_path):
 
                 row["start_sec"] = detected_start
                 row["match_score"] = round(score, 3)
-                cursor = detected_start
+                cursor = detected_start + indicative
             else:
                 row["start_sec"] = cursor
                 row["match_score"] = "no_ref"
+                cursor += indicative
 
         elif kind == "dynamic":
             row["start_sec"] = cursor
             row["match_score"] = "dynamic"
+            cursor += indicative
 
     # Phase 3 : reconstruction des fins
     for i, row in enumerate(rows):
         kind = row.get("kind")
 
         if kind == "fixed":
-            duration = int(row.get("duration", 3))
+            duration = to_seconds(row.get("duration"), 3)
             row["end_sec"] = int(row["start_sec"]) + duration
 
         else:

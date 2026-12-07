@@ -6,6 +6,7 @@ import hashlib
 import tempfile
 import subprocess
 from pathlib import Path
+import sys
 import json
 import re
 import pandas as pd
@@ -32,6 +33,8 @@ import sqlite3
 import traceback
 from fastapi import BackgroundTasks
 from urllib.parse import quote
+from services.matrix_service import load_juste_prix_matrix
+import tempfile
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi import (
     FastAPI,
@@ -58,6 +61,13 @@ from services.sacem_service import(get_sacem_surnames,clean_title_for_sacem,norm
 from services.rights_memory_service import (
     init_rights_memory,
     save_rights_memory,
+)
+from fastapi import HTTPException
+from fastapi.responses import FileResponse
+
+from services.reference_library_service import (
+    list_reference_files,
+    find_reference_candidates,
 )
 
 def get_app_config_dir():
@@ -496,39 +506,75 @@ app.add_middleware(
 CONDUCTOR_WEEKDAY = [
     "MDP 2025 GENERIQUE DEBUT",
     "MDP 2025 NAPPE DEBUT",
+    "MDP 2026 NAPPE TALK BIS",
     "MDP 2025 JINGLE NEUTRE",
-    "MDP NAPPE TALK",
+    "MDP 2026 NAPPE TALK BIS",
     "MDP 2025 JINGLE NEUTRE",
-    "MDP 2025 JEU REFLEXION",
+    "MDP 2026 NAPPE TALK BIS",
     "MDP 2025 NAPPE CHRONO",
-    "MDP 2025 JEU REFLEXION",
+    "MDP 2025 PECHE",
+    "MDP 2026 NAPPE TALK BIS",
     "MDP 2025 NAPPE CHRONO",
-    "MDP 2025 JEU REFLEXION",
+    "MDP 2025 PECHE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2025 JINGLE NEUTRE",
+    "MDP 2026 NAPPE TALK BIS",
     "MDP 2025 NAPPE CHRONO",
-    "MDP 2025 JEU REFLEXION",
+    "MDP 2025 PECHE",
+    "MDP 2026 NAPPE TALK BIS",
     "MDP 2025 NAPPE CHRONO",
-    "MDP 2025 JEU REFLEXION",
+    "MDP 2025 PECHE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2025 JINGLE NEUTRE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2025 JINGLE NEUTRE",
+    "MDP 2026 NAPPE TALK BIS",
     "MDP 2025 NAPPE CHRONO",
+    "MDP 2025 PECHE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2025 NAPPE CHRONO",
+    "MDP 2025 PECHE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2025 JINGLE NEUTRE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2025 NAPPE CHRONO",
+    "MDP 2025 PECHE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2025 NAPPE CHRONO",
+    "MDP 2025 PECHE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2025 JINGLE NEUTRE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2026 NAPPE MANCHE 2",
+    "MDP 2026 NAPPE MANCHE 2",
+    "MDP 2026 NAPPE MANCHE 2",
+    "MDP 2026 NAPPE MANCHE 2",
+    "MDP 2026 NAPPE MANCHE 2",
+    "MDP 2026 NAPPE MANCHE 2",
+    "MDP 2026 NAPPE MANCHE 2",
+    "MDP 2025 JINGLE NEUTRE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2025 JINGLE NEUTRE",
+    "MDP 2025 JINGLE NEUTRE",
+    "MDP 2026 NAPPE TALK BIS",
+    "MDP 2025 JINGLE NEUTRE",
+    "MDP 2025 NAPPE FINALE REFLEXION",
+    "MDP 2025 NAPPE CHRONO FINALE",
+    "MDP 2025 NAPPE FINALE REFLEXION",
+    "MDP 2025 NAPPE CHRONO FINALE",
+    "MDP 2025 NAPPE FINALE REFLEXION",
+    "MDP 2025 NAPPE CHRONO FINALE",
+    "MDP 2025 NAPPE FINALE REFLEXION",
+    "MDP 2025 NAPPE CHRONO FINALE",
+    "MDP 2025 PECHE",
+    "MDP 2025 NAPPE FINALE REFLEXION",
+    "MDP 2025 JINGLE NEUTRE",
+    "MDP 2025 NAPPE FINALE REFLEXION",
+    "MDP 2025 NAPPE CHRONO FINALE",
     "MDP 2025 NAPPE FIN NEUTRE",
 ]
 
-CONDUCTOR_FRIDAY = [
-    "MDP 2025 GENERIQUE DEBUT",
-    "MDP 2025 NAPPE DEBUT",
-    "MDP 2025 JINGLE NEUTRE",
-    "MDP NAPPE TALK",
-    "MDP 2025 JINGLE NEUTRE",
-    "MDP 2025 NAPPE FINALE REFLEXION",
-    "MDP 2025 NAPPE CHRONO FINALE",
-    "MDP 2025 NAPPE FINALE REFLEXION",
-    "MDP 2025 NAPPE CHRONO FINALE",
-    "MDP 2025 NAPPE FINALE REFLEXION",
-    "MDP 2025 NAPPE CHRONO FINALE",
-    "MDP 2025 NAPPE FINALE REFLEXION",
-    "MDP 2025 NAPPE CHRONO FINALE",
-    "MDP 2025 NAPPE FINALE REFLEXION",
-    "MDP 2025 FIN GAGNANTE",
-]
+CONDUCTOR_FRIDAY = CONDUCTOR_WEEKDAY
 
 
 class TimelineRequest(BaseModel):
@@ -953,10 +999,10 @@ def build_conductor_rows(conductor_type: str):
 
     for i, item in enumerate(conductor):
         title = item["title"]
-        mode = item.get("duration_mode", "historical")
+        mode = item.get("kind") or item.get("duration_mode", "historical")
 
-        if mode == "fixed":
-            duration = int(item.get("duration", 10))
+        if "duration" in item:
+            duration = int(item["duration"])
         else:
             duration = duration_from_stats(title, i + 1, conductor_type)
 
@@ -1259,6 +1305,36 @@ def recognize_chunk(wav_path: str):
     r.raise_for_status()
 
     result = r.json()
+        # =====================================
+    # DIAGNOSTIC RECONNAISSANCE ACRCLOUD
+    # =====================================
+
+    acr_status = result.get("status") or {}
+
+    music = (
+        result.get("metadata") or {}
+    ).get("music") or []
+
+    print(
+        "ACR RESPONSE:",
+        "code =", acr_status.get("code"),
+        "| message =", acr_status.get("msg"),
+        "| music_count =", len(music),
+        flush=True,
+    )
+
+    for track in music[:3]:
+        print(
+            "ACR DETECTED:",
+            track.get("title"),
+            "| score =", track.get("score"),
+            "| artists =", [
+                artist.get("name")
+                for artist in track.get("artists", [])
+                if isinstance(artist, dict)
+            ],
+            flush=True,
+        )
 
     # ==========================================
     # ENRICHIR LES RESULTATS ACR
@@ -3057,3 +3133,138 @@ if __name__ == "__main__":
         port=8000,
         log_level="info",
     )
+
+ 
+
+
+def get_reference_library_dir():
+    configured = os.getenv(
+        "JUSTE_PRIX_REFERENCES_DIR",
+        "",
+    ).strip()
+
+    if configured:
+        return Path(configured).expanduser().resolve()
+
+    # Version développement : dossier du projet
+    if not getattr(sys, "frozen", False):
+        return (
+            Path(__file__).resolve().parent
+            / "references_juste_prix"
+        ).resolve()
+
+    # Version Windows installée : bibliothèque
+    # indépendante du dossier PyInstaller
+    local_app_data = os.getenv(
+        "LOCALAPPDATA",
+        str(Path.home()),
+    )
+
+    return (
+        Path(local_app_data)
+        / "Music Rights"
+        / "references_juste_prix"
+    ).resolve()
+
+
+@app.get("/juste-prix/references")
+def get_juste_prix_references(
+    title: str = "",
+):
+    root = get_reference_library_dir()
+
+    references = list_reference_files(root)
+
+    candidates = (
+        find_reference_candidates(
+            title,
+            references,
+        )
+        if title.strip()
+        else []
+    )
+
+    return {
+        "count": len(references),
+        "references": references,
+        "candidates": candidates,
+    }
+
+
+@app.get("/juste-prix/reference-audio")
+def get_juste_prix_reference_audio(
+    reference_id: str,
+):
+    root = get_reference_library_dir()
+
+    if not root.is_dir():
+        raise HTTPException(
+            status_code=404,
+            detail="Bibliothèque de références introuvable",
+        )
+
+    allowed = {
+        ref["id"]
+        for ref in list_reference_files(root)
+    }
+
+    if reference_id not in allowed:
+        raise HTTPException(
+            status_code=404,
+            detail="Référence introuvable",
+        )
+
+    path = (
+        root / reference_id
+    ).resolve()
+
+    if not path.is_relative_to(root):
+        raise HTTPException(
+            status_code=403,
+            detail="Chemin non autorisé",
+        )
+
+    return FileResponse(
+        path,
+        filename=path.name,
+        content_disposition_type="inline",
+    )
+
+ 
+ 
+
+
+@app.post("/juste-prix/matrix")
+async def import_juste_prix_matrix(
+    matrix: UploadFile = File(...),
+):
+    if not matrix.filename.lower().endswith(".xlsx"):
+        raise HTTPException(
+            status_code=400,
+            detail="Fichier Excel .xlsx attendu"
+        )
+
+    tmp_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            suffix=".xlsx",
+            delete=False,
+        ) as tmp:
+            tmp_path = tmp.name
+
+            while chunk := await matrix.read(1024 * 1024):
+                tmp.write(chunk)
+
+        rows = load_juste_prix_matrix(tmp_path)
+
+        return {
+            "status": "ok",
+            "mode": "JUSTE_PRIX",
+            "matrix_count": len(rows),
+            "rows": rows,
+        }
+
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)

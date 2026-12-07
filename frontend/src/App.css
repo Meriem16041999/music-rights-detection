@@ -1320,3 +1320,69 @@ main {
   background-color: #94a3b8;
   border-color: #cbd5e1;
 }
+.reference-compare {
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid #d8dee7;
+  border-radius: 12px;
+  background: #fff;
+  color: #1f2937;
+}
+
+.reference-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  margin-top: 16px;
+}
+
+.reference-compare-grid section {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.reference-compare-grid h4 {
+  margin-top: 0;
+}
+
+.reference-compare-grid button,
+.reference-compare-timing button {
+  margin: 6px 6px 6px 0;
+  padding: 8px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.reference-compare-grid select {
+  width: 100%;
+  margin-bottom: 16px;
+  padding: 9px;
+}
+
+.reference-compare-timing {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.reference-compare-timing label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reference-compare-timing input {
+  width: 140px;
+  padding: 8px;
+}
+
+@media (max-width: 850px) {
+  .reference-compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
